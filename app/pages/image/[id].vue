@@ -398,9 +398,14 @@ useSeoMeta({
 <template>
   <main class="ip">
     <header class="ip__bar">
-      <LButton variant="secondary" size="sm" icon="chevL" @click="goBack">{{
-        t('common.back')
-      }}</LButton>
+      <LButton
+        variant="secondary"
+        size="sm"
+        icon="chevL"
+        :aria-label="isMobile ? t('common.back') : undefined"
+        @click="goBack"
+        ><template v-if="!isMobile">{{ t('common.back') }}</template></LButton
+      >
       <nav class="ip__crumb mono" :aria-label="t('image.breadcrumb')">
         <span>{{ t('nav.gallery').toUpperCase() }}</span>
         <LIcon name="chevR" :size="11" />
@@ -418,10 +423,13 @@ useSeoMeta({
         :class="{ 'ip__fav--on': view.favorite }"
         :aria-pressed="view.favorite"
         :disabled="favoriting"
+        :aria-label="isMobile ? t('image.favorite') : undefined"
         @click="toggleFavorite"
       >
         <LIcon name="star" :size="15" :stroke="view.favorite ? 0 : 2" />
-        <span>{{ view.favorite ? t('image.favorited') : t('image.favorite') }}</span>
+        <span v-if="!isMobile">{{
+          view.favorite ? t('image.favorited') : t('image.favorite')
+        }}</span>
       </button>
       <LButton
         v-if="view"
@@ -429,14 +437,20 @@ useSeoMeta({
         size="sm"
         icon="download"
         :loading="downloading"
+        :aria-label="isMobile ? t('image.download') : undefined"
         @click="downloadImage"
-        >{{ t('image.download') }}</LButton
+        ><template v-if="!isMobile">{{ t('image.download') }}</template></LButton
       >
       <LDropdown v-if="view && (canManageAnime || canSetSource || canDelete)" align="right">
         <template #trigger="{ toggle }">
-          <LButton variant="ghost" size="sm" icon="more" @click="toggle">{{
-            t('image.more')
-          }}</LButton>
+          <LButton
+            variant="ghost"
+            size="sm"
+            icon="more"
+            :aria-label="isMobile ? t('image.more') : undefined"
+            @click="toggle"
+            ><template v-if="!isMobile">{{ t('image.more') }}</template></LButton
+          >
         </template>
         <template #menu="{ close }">
           <LMenuItem v-if="canSetSource" icon="film" @select="moreSetSource(close)">{{

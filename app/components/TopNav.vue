@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useUserStore } from '~/stores/user'
 import { useBreakpoint } from '~/composables/useBreakpoint'
 import { hueFromId } from '~/utils/hue'
@@ -16,6 +16,20 @@ const { canUpload } = usePermissions()
 const collapsed = smaller('lg')
 
 const menuOpen = ref(false)
+
+function closeMenu(): void {
+  menuOpen.value = false
+}
+function onKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape' && menuOpen.value) closeMenu()
+}
+// Close on any navigation (profile link, browser back) and when growing past the breakpoint.
+watch(() => route.fullPath, closeMenu)
+watch(collapsed, (isCollapsed) => {
+  if (!isCollapsed) closeMenu()
+})
+onMounted(() => document.addEventListener('keydown', onKeydown))
+onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
 const tabs = computed(() => {
   const settingsTo = localePath('/settings/appearance')
@@ -98,8 +112,9 @@ function onTab(tab: { action?: 'upload'; to?: string }): void {
         v-if="collapsed"
         type="button"
         class="topnav__menu-btn"
-        :aria-label="t('nav.gallery')"
+        :aria-label="t('nav.menu')"
         :aria-expanded="menuOpen"
+        aria-controls="topnav-drawer"
         @click="menuOpen = !menuOpen"
       >
         <LIcon :name="menuOpen ? 'x' : 'menu'" :size="20" />
@@ -107,7 +122,15 @@ function onTab(tab: { action?: 'upload'; to?: string }): void {
     </div>
 
     <Transition name="fade">
-      <div v-if="collapsed && menuOpen" class="topnav__drawer">
+      <div
+        v-if="collapsed && menuOpen"
+        class="topnav__scrim"
+        aria-hidden="true"
+        @click="closeMenu"
+      />
+    </Transition>
+    <Transition name="fade">
+      <div v-if="collapsed && menuOpen" id="topnav-drawer" class="topnav__drawer">
         <button
           v-for="tab in tabs"
           :key="tab.key"
@@ -217,6 +240,11 @@ function onTab(tab: { action?: 'upload'; to?: string }): void {
   height: 38px;
   border-radius: var(--radius-m);
   color: var(--color-text2);
+}
+.topnav__scrim {
+  position: fixed;
+  inset: var(--topnav-h) 0 0;
+  background: var(--scrim);
 }
 .topnav__drawer {
   position: absolute;
