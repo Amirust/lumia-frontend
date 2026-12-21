@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import type { TagCategory } from '~/types/tag'
 import type { TagView, CharacterView } from '~/types/view'
 import type { PatchTagAdd } from '~/types/image'
@@ -24,6 +24,10 @@ const ImageTagsEditModal = defineAsyncComponent(
   () => import('~/components/image/ImageTagsEditModal.vue'),
 )
 
+// One page instance for all images: stepping to the previous / next image swaps data in
+// place (the blurred thumbnail bridges the gap) instead of running the page transition.
+definePageMeta({ key: 'image' })
+
 const route = useRoute()
 const router = useRouter()
 const localePath = useLocalePath()
@@ -47,12 +51,93 @@ onMounted(() => {
   if (fullEl.value?.complete && fullEl.value.naturalWidth > 0) fullLoaded.value = true
 })
 
+const galleryNav = useGalleryNavStore()
+const imageReady = ref(false)
+const { prevId, nextId } = useImageNeighbors(id, imageReady)
+
 const { status, data, error, refresh, retry } = useAsyncResource(
   async () => {
     const dto = await api.getImage(id.value)
+    galleryNav.cache(dto)
     return toImageView(dto)
   },
-  { watch: [id] },
+  {
+    watch: [id],
+    // Images reached from the gallery (or prefetched pages) render instantly from the list's
+    // DTO; the fetch then refreshes it in the background.
+    peek: () => {
+      const dto = galleryNav.dtos.get(id.value)
+      return dto ? toImageView(dto) : null
+    },
+  },
+)
+
+watch(
+  [status, data],
+  () => {
+    imageReady.value = status.value === 'success' && data.value?.id === id.value
+  },
+  { immediate: true },
+)
+
+// ── Previous / next ──────────────────────────────────────────────────────────
+// replace(), not push(): "Back" should return to the gallery, not walk every image.
+let lastStep: 'prev' | 'next' = 'next'
+function goTo(target: string | null, step: 'prev' | 'next'): void {
+  if (!target) return
+  lastStep = step
+  void router.replace(localePath(`/image/${target}`))
+}
+const goPrev = (): void => goTo(prevId.value, 'prev')
+const goNext = (): void => goTo(nextId.value, 'next')
+
+function isTypingTarget(el: EventTarget | null): boolean {
+  const node = el as HTMLElement | null
+  if (!node) return false
+  return node.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(node.tagName)
+}
+function onKeydown(e: KeyboardEvent): void {
+  if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+  if (isTypingTarget(e.target)) return
+  // Leave arrow keys to open dialogs, menus and popovers.
+  if (document.querySelector('[role="dialog"], [role="menu"]') || popoverOpen.value) return
+  e.preventDefault()
+  if (e.key === 'ArrowLeft') goPrev()
+  else goNext()
+}
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+
+// Horizontal swipe on the stage (touch screens).
+const SWIPE_MIN_PX = 50
+let swipeStart: { x: number; y: number } | null = null
+function onStageTouchStart(e: TouchEvent): void {
+  const touch = e.touches[0]
+  swipeStart = e.touches.length === 1 && touch ? { x: touch.clientX, y: touch.clientY } : null
+}
+function onStageTouchEnd(e: TouchEvent): void {
+  const touch = e.changedTouches[0]
+  if (!swipeStart || !touch) return
+  const dx = touch.clientX - swipeStart.x
+  const dy = touch.clientY - swipeStart.y
+  swipeStart = null
+  if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return
+  if (dx < 0) goNext()
+  else goPrev()
+}
+
+// Warm the browser cache with the full-size image the user is likely to open next.
+watch(
+  [prevId, nextId],
+  () => {
+    if (!import.meta.client) return
+    const target = lastStep === 'prev' ? prevId.value : nextId.value
+    const dto = target ? galleryNav.dtos.get(target) : undefined
+    const url = dto ? toImageView(dto).url : ''
+    if (url) new Image().src = url
+  },
+  { immediate: true },
 )
 
 const view = computed(() => data.value)
@@ -109,13 +194,17 @@ const timecodeLabel = computed(() => {
 })
 
 const author = ref<UserResponseDto | null>(null)
+// Consecutive images usually share an author: don't refetch them on every step.
+const authorCache = new Map<string, UserResponseDto>()
 watch(
   () => view.value?.authorId,
   async (authorId) => {
-    author.value = null
-    if (!authorId) return
+    author.value = authorId ? (authorCache.get(authorId) ?? null) : null
+    if (!authorId || author.value) return
     try {
-      author.value = await api.getUser(authorId)
+      const user = await api.getUser(authorId)
+      authorCache.set(authorId, user)
+      if (view.value?.authorId === authorId) author.value = user
     } catch {}
   },
   { immediate: true },
@@ -331,6 +420,7 @@ async function toggleFavorite(event: MouseEvent): Promise<void> {
   }
   try {
     await api.setFavorite(current.id, next)
+    galleryNav.patch(current.id, { favorite: next })
   } catch {
     if (data.value) data.value = { ...data.value, favorite: current.favorite }
   } finally {
@@ -375,9 +465,14 @@ async function confirmDelete(): Promise<void> {
   if (!view.value || deleting.value) return
   deleting.value = true
   try {
-    await api.deleteImage(view.value.id)
+    const deletedId = view.value.id
+    // Continue browsing where the user was instead of dropping them back in the gallery.
+    const target = nextId.value ?? prevId.value
+    await api.deleteImage(deletedId)
+    galleryNav.remove(deletedId)
     deleteOpen.value = false
-    void router.push(localePath('/'))
+    if (target) void router.replace(localePath(`/image/${target}`))
+    else void router.push(localePath('/'))
   } finally {
     deleting.value = false
   }
@@ -396,7 +491,7 @@ useSeoMeta({
 </script>
 
 <template>
-  <main class="ip">
+  <div class="ip">
     <header class="ip__bar">
       <LButton
         variant="secondary"
@@ -509,7 +604,31 @@ useSeoMeta({
           ref="stageRef"
           class="ip__stage"
           :style="{ background: hueStageBackdrop(view.hue) }"
+          @touchstart.passive="onStageTouchStart"
+          @touchend.passive="onStageTouchEnd"
         >
+          <NuxtLink
+            v-if="prevId"
+            :to="localePath(`/image/${prevId}`)"
+            replace
+            class="ip__step ip__step--prev"
+            :aria-label="t('image.previous')"
+            :title="`${t('image.previous')} (←)`"
+            @click="lastStep = 'prev'"
+          >
+            <LIcon name="chevL" :size="20" />
+          </NuxtLink>
+          <NuxtLink
+            v-if="nextId"
+            :to="localePath(`/image/${nextId}`)"
+            replace
+            class="ip__step ip__step--next"
+            :aria-label="t('image.next')"
+            :title="`${t('image.next')} (→)`"
+            @click="lastStep = 'next'"
+          >
+            <LIcon name="chevR" :size="20" />
+          </NuxtLink>
           <template v-if="view.url">
             <img
               v-if="view.thumbUrl"
@@ -694,7 +813,7 @@ useSeoMeta({
       @confirm="confirmDelete"
       @cancel="deleteOpen = false"
     />
-  </main>
+  </div>
 </template>
 
 <style scoped>
@@ -835,6 +954,61 @@ useSeoMeta({
 .ip__img--ph-hidden {
   opacity: 0;
   transition: opacity 0.4s var(--ease-out) 0.45s;
+}
+.ip__step {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  border-radius: var(--radius-pill);
+  color: var(--color-text);
+  background: var(--glass-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--color-border-hi);
+  box-shadow: var(--shadow-card);
+  opacity: 0.55;
+  transition:
+    opacity var(--dur-fast),
+    transform var(--dur-fast) var(--ease-out);
+}
+.ip__step--prev {
+  left: 16px;
+}
+.ip__step--next {
+  right: 16px;
+}
+.ip__stage:hover .ip__step,
+.ip__step:focus-visible {
+  opacity: 1;
+}
+.ip__step:hover {
+  transform: scale(1.06);
+}
+.ip__step:active {
+  transform: scale(0.96);
+}
+@media (hover: none) {
+  .ip__step {
+    opacity: 0.85;
+  }
+}
+@media (max-width: 768px) {
+  .ip__step {
+    width: 36px;
+    height: 36px;
+    margin-top: -18px;
+  }
+  .ip__step--prev {
+    left: 8px;
+  }
+  .ip__step--next {
+    right: 8px;
+  }
 }
 .ip__frame {
   position: relative;

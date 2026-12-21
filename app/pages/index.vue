@@ -153,6 +153,13 @@ const list = useInfiniteList<ImageResponseDto>({
   watch: [query],
 })
 
+// Let the image page step through exactly this list (same filters and order).
+const galleryNav = useGalleryNavStore()
+watch([list.items, list.status], () => {
+  if (list.status.value !== 'success') return
+  galleryNav.setFromGallery(query.value, list.items.value, !list.hasMore.value)
+})
+
 const totalImages = ref(0)
 async function refreshTotalImages(): Promise<void> {
   try {

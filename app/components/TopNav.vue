@@ -64,10 +64,11 @@ function isActive(tab: { to?: string; match?: string }): boolean {
   return route.path.startsWith(target)
 }
 
-function onTab(tab: { action?: 'upload'; to?: string }): void {
+// Only "Upload" is an action (opens the file picker); every other tab is a real link, so it
+// can be opened in a new tab, copied, middle-clicked, and is announced as navigation.
+function onUpload(): void {
   menuOpen.value = false
-  if (tab.action === 'upload') emit('upload')
-  else if (tab.to) navigateTo(tab.to)
+  emit('upload')
 }
 </script>
 
@@ -81,18 +82,22 @@ function onTab(tab: { action?: 'upload'; to?: string }): void {
     <span class="topnav__divider" />
 
     <div v-if="!collapsed" class="topnav__tabs">
-      <button
-        v-for="tab in tabs"
-        :key="tab.key"
-        type="button"
-        class="topnav__tab"
-        :class="{ 'topnav__tab--active': isActive(tab) }"
-        :aria-current="isActive(tab) ? 'page' : undefined"
-        @click="onTab(tab)"
-      >
-        <LIcon :name="tab.icon" :size="15" />
-        <span>{{ tab.label }}</span>
-      </button>
+      <template v-for="tab in tabs" :key="tab.key">
+        <NuxtLink
+          v-if="tab.to"
+          :to="tab.to"
+          class="topnav__tab"
+          :class="{ 'topnav__tab--active': isActive(tab) }"
+          :aria-current="isActive(tab) ? 'page' : undefined"
+        >
+          <LIcon :name="tab.icon" :size="15" />
+          <span>{{ tab.label }}</span>
+        </NuxtLink>
+        <button v-else type="button" class="topnav__tab" @click="onUpload">
+          <LIcon :name="tab.icon" :size="15" />
+          <span>{{ tab.label }}</span>
+        </button>
+      </template>
     </div>
 
     <div class="topnav__spacer" />
@@ -131,17 +136,23 @@ function onTab(tab: { action?: 'upload'; to?: string }): void {
     </Transition>
     <Transition name="fade">
       <div v-if="collapsed && menuOpen" id="topnav-drawer" class="topnav__drawer">
-        <button
-          v-for="tab in tabs"
-          :key="tab.key"
-          type="button"
-          class="topnav__drawer-item"
-          :class="{ 'topnav__drawer-item--active': isActive(tab) }"
-          @click="onTab(tab)"
-        >
-          <LIcon :name="tab.icon" :size="18" />
-          <span>{{ tab.label }}</span>
-        </button>
+        <template v-for="tab in tabs" :key="tab.key">
+          <NuxtLink
+            v-if="tab.to"
+            :to="tab.to"
+            class="topnav__drawer-item"
+            :class="{ 'topnav__drawer-item--active': isActive(tab) }"
+            :aria-current="isActive(tab) ? 'page' : undefined"
+            @click="closeMenu"
+          >
+            <LIcon :name="tab.icon" :size="18" />
+            <span>{{ tab.label }}</span>
+          </NuxtLink>
+          <button v-else type="button" class="topnav__drawer-item" @click="onUpload">
+            <LIcon :name="tab.icon" :size="18" />
+            <span>{{ tab.label }}</span>
+          </button>
+        </template>
       </div>
     </Transition>
   </nav>

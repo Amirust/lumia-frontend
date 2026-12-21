@@ -289,7 +289,7 @@ useSeoMeta({
 </script>
 
 <template>
-  <main class="detail">
+  <div class="detail">
     <LAsyncState
       :status="seriesResource.status.value"
       :error="seriesResource.error.value"
@@ -461,7 +461,7 @@ useSeoMeta({
       @submit="submitEditEpisode"
       @close="editEpisodeTarget = null"
     />
-  </main>
+  </div>
 </template>
 
 <style scoped>

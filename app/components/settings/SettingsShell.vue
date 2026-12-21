@@ -13,9 +13,9 @@ defineProps<{
       :tags-count="tagsCount"
       :characters-count="charactersCount"
     />
-    <main class="shell__main">
+    <div class="shell__main">
       <slot />
-    </main>
+    </div>
   </div>
 </template>
 
